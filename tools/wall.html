@@ -1,0 +1,9 @@
+<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="../game/css/style.css"><body style="margin:0;background:#789"><canvas id="c" style="width:1280px;height:783px;display:block"></canvas><script type="module">
+import { Wall } from '../game/js/wall.js'; import { Game } from '../game/js/logic.js'; import { FONTS } from '../game/js/posters.js'; import { props, Street } from '../game/js/street.js'; import { DECADES, W, H } from '../game/js/data.js';
+const p = new URLSearchParams(location.search); await Promise.all(FONTS.flatMap((f) => [400, 600, 700, 800].map((w) => document.fonts.load(`${w} 20px ${f}`))));
+const wall = new Wall(c); wall.resize(1280, 783, Number(p.get('px') || 1)); const game = new Game(); const art = props(); wall.props(art.canvas); const street = new Street(art.at); window.t = { wall, game, street, H, W, DECADES };
+t.set = (d, lv = {}) => { game.d = d; game.h.fill(DECADES[d].layers); game.sum = game.h.length * DECADES[d].layers; Object.assign(game.lv, lv); wall.ready(d); if (DECADES[d + 1]) wall.ready(d + 1); wall.heights(game.h); };
+t.pull = (x, y, nx, ny, f, base = null) => { const r = game.grab(x, y, nx, ny, base); if (!r) return 'none'; r.f = f * r.E; wall.lift(game.d, r); wall.live.front = r.min + r.f; return r.sheets; };
+t.off = () => { const q = game.pull; wall.free(q, q.f, false, 3, 0); game.off(q.E + 1, false); wall.heights(game.h, game.dirty); };
+t.draw = () => { wall.frame(game.d, street.lists(game, wall.cam, wall.time)); }; document.body.dataset.ready = 1;
+</script>
