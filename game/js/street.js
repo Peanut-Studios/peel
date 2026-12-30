@@ -51,9 +51,9 @@ function paintNotice(g, w, h, r) { // the first paper on the fence: pinned, brow
 // Lists of flat pictures for one frame.
 export class Street {
   constructor(at) { this.at = at; const r = rng(5); this.trees = []; for (let x = -4; x < W + 8;) { const k = r.int(6); this.trees.push({ n: k > 4 ? 'beans' : `tree${k % 4}`, x, y: k > 4 ? 0.35 : 0.35 + r() * 0.35, s: k > 4 ? 0.85 : 0.86 + r() * 0.34 }); x += 2.6 + r() * 2.2; } this.bits = []; this.heaps = []; }
-  puff(x, y, n, wet = false) { for (let i = 0; i < n && this.bits.length < 220; i++) this.bits.push({ n: wet ? 'drop' : `bit${Math.floor(Math.random() * 6)}`, x: x + (Math.random() - 0.5) * 1.4, y: y + (Math.random() - 0.5) * 1.2, vx: (Math.random() - 0.5) * 5, vy: -1 - Math.random() * 4, a: Math.random() * 6, va: (Math.random() - 0.5) * 12, s: 0.35 + Math.random() * 0.75, t: 0 }); }
+  puff(x, y, n, wet = false, calm = false) { for (let i = 0; i < n && this.bits.length < 220; i++) this.bits.push({ n: wet ? 'drop' : `bit${Math.floor(Math.random() * 6)}`, x: x + (Math.random() - 0.5) * 1.4, y: y + (Math.random() - 0.5) * 1.2, vx: (Math.random() - 0.5) * 5, vy: -1 - Math.random() * 4, a: Math.random() * 6, va: (Math.random() - 0.5) * 12, s: 0.35 + Math.random() * 0.75, t: 0, calm }); }
   step(dt) { for (const b of this.bits) { b.t += dt; b.vy += 13 * dt; b.vx *= 1 - 1.6 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.va * dt; } this.bits = this.bits.filter((b) => b.y < 8.4 && b.t < 3); }
-  get moving() { return this.bits.length > 0; }
+  get moving() { return this.bits.some((b) => !b.calm); } // crumbs from goats do not need every frame
   lists(game, cam, time, bare) { // bare: the fence is falling, the garden shows behind it
     const at = this.at; const spr = (n, x, y, s = 1, more = {}) => ({ x, y, w: at[n].w * s, h: at[n].h * s, u: at[n].u, ...more }); const behind = bare ? [] : [{ x: cam.x + cam.w / 2, y: -0.4, w: cam.w + 1, h: 2.6, u: at.sky.u }]; const seen = (x, w = 3) => x > cam.x - w && x < cam.x + cam.w + w;
     if (!bare) for (const t of this.trees) { const x = t.x + cam.x * 0.12; if (seen(x, 4)) behind.push(spr(t.n, x, t.y, t.s)); } if (game.d > 0 && !game.over) { const x = 9 + ((game.d * 23.7) % 58); if (seen(x)) behind.push(spr('peek', x, -0.42, 1)); }

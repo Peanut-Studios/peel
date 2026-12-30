@@ -47,7 +47,7 @@ let pump = 0; function load() { const d = app.game.d + 1; if (!DECADES[d] || wal
 
 // ---------------------------------------------------------------- frames: as many as the screen has while something moves, few while only goats do, none at rest
 let raf = 0; let last = 0; let hz = 60; let owed = 0; let skip = 0; let slow = 0; let uiAt = 0;
-const goats = () => { const g = app.game; if (!playing() || g.over || g.big) return 0; let n = 0; for (const q of g.goats) n = Math.max(n, q.idle ? 0 : q.eating ? 1 : 2); return n; };
+const goats = () => { const g = app.game; if (!playing() || g.over || g.big) return 0; let n = street.bits.length ? 2 : 0; for (const q of g.goats) n = Math.max(n, q.idle ? 0 : q.eating ? 1 : 2); return n; };
 const smooth = () => !!(hand || grab || app.hold || keys.size || wall.moving || street.moving || app.outro || app.show || app.redraw || (app.game.big && app.game.big.v > 0.01) || Math.abs((app.to ?? wall.cam.x) - wall.cam.x) > 0.004);
 function frame(t) {
   raf = 0; const gap = last ? Math.min(0.1, (t - last) / 1000) : 0.016; last = t; if (gap > 0.003 && gap < 0.05) hz += (1 / gap - hz) * 0.04; owed += gap; const s = smooth(); const n = goats(); slow = s && skip > 0 && gap > 0.03 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 45 && app.soft > 0.5) { app.soft *= 0.8; slow = 0; fit(); } // a weak graphics card gets fewer pixels, not fewer frames
@@ -73,7 +73,7 @@ function events() {
     if (e.type === 'buy') { audio.play('buy', 0.8); if (e.id === 'goats') audio.play('bleat0', 0.8); }
     if (e.type === 'loose') { audio.play('loose', 0.9); }
     if (e.type === 'soak') { audio.play('soak', 0.9); street.puff(g.wet.x, g.wet.y, 30, true); }
-    if (e.type === 'bite' && seen(e.x)) { street.puff(e.x, e.y, 2); audio.play('munch', 0.7, 0.9 + Math.random() * 0.2); if (Math.random() < 0.012) audio.play(`bleat${Math.floor(Math.random() * 3)}`, 0.6); }
+    if (e.type === 'bite' && seen(e.x)) { street.puff(e.x, e.y, 2, false, true); audio.play('munch', 0.7, 0.9 + Math.random() * 0.2); if (Math.random() < 0.012) audio.play(`bleat${Math.floor(Math.random() * 3)}`, 0.6); }
     if (e.type === 'decade') { audio.near = Math.min(1, (e.d + 1) / 10); if (!g.over) { ui.cheer(DECADES[e.d + 1].name, `Down came ${DECADES[e.d].coatName} and ${fmt(e.sheets)} sheets with it`, 3200); audio.tune(e.d + 1, 1.1); } else ui.cheer('Bare boards', 'All 36,500 are off', 3400); }
   }
 }
