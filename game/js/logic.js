@@ -43,7 +43,9 @@ export class Game {
     const l = Math.hypot(nx, ny) || 1; const n = { x: nx / l, y: ny / l }; const r = this.plan(x, y, n.x, n.y, base); if (!r || r.sheets < 0.04) return null; const q = [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].map(([a, b]) => a * n.x + b * n.y); r.n = n; r.min = Math.min(...q); r.E = Math.max(...q) - r.min; r.f = 0; r.want = 0; r.tug = 0; this.pull = r; return r;
   }
   // The hand has moved `drag` along the pull. Returns 'off', 'tear' or ''.
-  draw(drag, dt) {
+  // Small steps, so that a slow screen feels the same: in one long step the paper would catch up with a jerk before it could tear.
+  draw(drag, dt) { const n = Math.max(1, Math.ceil(dt * 60 - 0.01)); let r = ''; for (let i = 0; i < n && !r && this.pull; i++) r = this.drawStep(drag, dt / n); return r; }
+  drawStep(drag, dt) {
     const p = this.pull; if (!p) return ''; p.want = Math.max(0, drag); const v = this.val('water') * (p.wet ? 1.6 : 1); p.f = Math.max(0, Math.min(p.want, p.f + v * dt)); if (p.want < p.f) p.f = p.want; const lag = Math.min(p.want, p.E * RELEASE + 1) - p.f; p.tug = clamp(lag / LAG, 0, 1); if (p.f >= p.E * RELEASE) return this.off(p.E + 1, false); if (lag > LAG && !p.wet && p.f > 0.15) return this.off(p.f, true); return '';
   }
   letGo() { const p = this.pull; if (!p) return ''; if (p.f < p.E * 0.3) { this.pull = null; return 'back'; } return this.off(p.f, false, true); }
