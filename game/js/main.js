@@ -1,0 +1,140 @@
+// Wires the rules, the picture, the page, the sound and the save together.
+import { Game } from './logic.js';
+import { DECADES, W, H, COLS, ROWS, TOOLS } from './data.js';
+import { INTRO, NOTICE, NOTICE_SAY, END, LAST_BILL, KEEPERS } from './story.js';
+import { FONTS } from './posters.js';
+import { Wall } from './wall.js';
+import { Street, props, garden, NOTICE_AT, U } from './street.js';
+import { UI, $, fmt, cash } from './ui.js';
+import { Audio } from './audio.js';
+import { Saver } from './save.js';
+
+const params = new URLSearchParams(location.search); const manual = params.has('manual'); // tests move the clock themselves
+const view = $('view'); const body = document.body; const audio = new Audio(); const saver = new Saver(); const app = { game: new Game(), scale: 1, mode: '', soft: 1, frames: 0, shown: 0, dir: { x: 1, y: 0 } }; const ui = new UI(app); app.ui = ui;
+let wall; try { wall = new Wall(view); } catch (e) { document.querySelector('#front .intro').innerHTML = '<p>Peel needs WebGL to draw the fence, and this browser has it switched off. Try turning on hardware acceleration in the settings, or another browser.</p>'; throw e; } app.wall = wall; const dbg = wall.g.getExtension('WEBGL_debug_renderer_info'); const gpu = dbg ? wall.g.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'unknown'; let street;
+
+function fit() { const w = innerWidth; const h = innerHeight; app.scale = Math.min(w / 1280, h / 720); const u = $('ui').style; u.width = `${w / app.scale}px`; u.height = `${h / app.scale}px`; u.transform = `scale(${app.scale})`; const px = Math.min(devicePixelRatio || 1, 2, Math.sqrt((2560 * 1440) / (w * h))); const mid = wall.css ? wall.cam.x + wall.cam.w / 2 : 0; wall.resize(w, h, Number(params.get('px')) || (manual ? 1 : px * app.soft)); if (mid) { wall.cam.x = mid - wall.cam.w / 2; wall.clampCam(); } if (app.to !== undefined) app.to = wall.cam.x; if (body.classList.contains('garden')) plant(); wake(); if (manual && body.dataset.ready) paint(); }
+addEventListener('resize', fit);
+
+// ---------------------------------------------------------------- the hand
+let hand = null; let mouse = { x: 0, y: 0, in: false }; let grab = null; const keys = new Set(); let speed = 0;
+const playing = () => !body.classList.contains('title') && !body.classList.contains('ending'); const free = () => playing() && !app.game.over && !app.game.big && !app.outro;
+function take(x, y, vx, vy, base, from) { // takes hold at (x, y); `from` is where the hand is
+  const g = app.game; const l = Math.hypot(vx, vy) || 1; let nx = vx / l; let ny = vy / l; if (Math.abs(ny) < 0.2) { ny = 0; nx = Math.sign(nx); } else if (Math.abs(nx) < 0.2) { nx = 0; ny = Math.sign(ny); } const r = g.grab(x, y, nx, ny, base); if (!r) return false; wall.lift(g.d, r); app.dir = { x: nx, y: ny }; Object.assign(hand, { state: 'pull', from: { ...from }, base: r.base }); return true;
+}
+function done(res) {
+  const g = app.game; const l = g.last; hand && Object.assign(hand, { state: 'chain', rect: l, from: { ...hand.p } }); wall.free(l, l.front, l.torn || l.half, hand ? hand.v.x : 0, hand ? hand.v.y : 0); wall.heights(g.h, g.dirty); g.dirty = null; const mx = l.torn || l.half ? l.n.x * (l.min + l.front) + (1 - Math.abs(l.n.x)) * ((l.x0 + l.x1) / 2) : (l.x0 + l.x1) / 2; street.puff(l.torn ? Math.max(l.x0, Math.min(l.x1, mx)) : (l.x0 + l.x1) / 2, (l.y0 + l.y1) / 2, Math.min(12, 2 + l.sheets * 0.7)); audio.off(l.sheets, l.most, l.torn); speed = 0; return res;
+}
+function pull(dt) {
+  const g = app.game; const p = wall.unit(hand.x, hand.y); const v = { x: (p.x - hand.p.x) / dt, y: (p.y - hand.p.y) / dt }; const k = Math.min(1, dt * 18); hand.v.x += (v.x - hand.v.x) * k; hand.v.y += (v.y - hand.v.y) * k; hand.p = p; speed = 0;
+  if (hand.state === 'aim') { const dx = p.x - hand.from.x; const dy = p.y - hand.from.y; if (Math.hypot(dx, dy) > 0.1 && !take(hand.from.x, hand.from.y, dx, dy, null, hand.from)) hand.from = { ...p }; }
+  else if (hand.state === 'chain') { // the button is still down: the next piece comes along once the hand has left the last one
+    const r = hand.rect; const dx = p.x - hand.from.x; const dy = p.y - hand.from.y; const out = p.x < r.x0 || p.x > r.x1 || p.y < r.y0 || p.y > r.y1; if (Math.hypot(dx, dy) > 0.1 && (out || r.torn)) { const flat = Math.abs(dx) > Math.abs(dy); let q = { ...p }; if (!r.torn) { const e = 0.03; if (flat && dx > 0 && p.x > r.x1 && p.x < r.x1 + 1.2) q.x = r.x1 + e; if (flat && dx < 0 && p.x < r.x0 && p.x > r.x0 - 1.2) q.x = r.x0 - e; if (!flat && dy > 0 && p.y > r.y1 && p.y < r.y1 + 1.6) q.y = r.y1 + e; if (!flat && dy < 0 && p.y < r.y0 && p.y > r.y0 - 1.6) q.y = r.y0 - e; } if (!take(q.x, q.y, dx, dy, hand.base, p) && !take(p.x, p.y, dx, dy, null, p)) { hand.rect = { x0: 9, x1: 9, y0: 9, y1: 9 }; hand.from = { ...p }; } } else if (Math.hypot(dx, dy) > 0.6) hand.from = { x: p.x - dx * 0.3, y: p.y - dy * 0.3 }; }
+  if (hand.state === 'pull') { const q = g.pull; const was = q.f; const res = g.draw((p.x - hand.from.x) * q.n.x + (p.y - hand.from.y) * q.n.y, dt); if (res) { done(res); audio.rip(0); } else { speed = Math.max(0, q.f - was) / dt; wall.live.front = q.min + q.f; wall.live.tug = Math.max(0, q.tug - 0.45); audio.rip(Math.min(1, speed / 9), q.most, Math.max(0, q.tug - 0.4)); } } else audio.rip(0);
+  const e = 74 * app.scale; const w = wall.css[0]; const s = hand.x < e ? hand.x / e - 1 : hand.x > w - e ? 1 - (w - hand.x) / e : 0; if (s && hand.state !== 'aim') slide(Math.max(-1, Math.min(1, s)) * 11 * dt);
+}
+function drop() { if (!hand) return; const g = app.game; if (g.pull) { const r = g.letGo(); if (r === 'back') wall.back(); else if (r) done(r); } hand = null; audio.rip(0); body.classList.remove('hold'); }
+function slide(d) { wall.cam.x += d; wall.clampCam(); app.to = wall.cam.x; }
+function fly(x) { app.to = Math.max(-1.6, Math.min(W + 1.6 - wall.cam.w, x - wall.cam.w / 2)); wake(); }
+
+// ---------------------------------------------------------------- the coat of paint
+function startCoat() { const g = app.game; if (app.outro || !g.startBig()) return; drop(); ui.close(); app.mode = ''; if (DECADES[g.d + 1]) wall.ready(g.d + 1); wall.heights(g.h); wall.bigCut = wall.cut(g.d, { x0: 0, y0: 0, x1: W, y1: H, base: 0, arm: 99 }, true); wall.big = 0; app.hold = null; app.to = -1.6; audio.play('loose', 0.9); wake(); }
+function coat(dt) {
+  const g = app.game; const s = app.hold ? Math.max(0, Math.min(1, (app.hold.x - app.hold.x0) / (230 * app.scale))) : 0; const res = g.drawBig(s, dt); if (res === 'down') { app.outro = { t: 0 }; wall.big = W; audio.rip(0); audio.play('down', 1); app.hold = null; body.classList.remove('hold'); return; } const f = g.big.f; if (Math.floor(f / 1.5) !== Math.floor(wall.big / 1.5)) street.puff(f, 2 + Math.random() * 5, 7); wall.big = f; audio.rip(Math.min(1, g.big.v / 12), 9, 0); if (f > 0.02) { app.to = Math.max(-1.6, Math.min(W + 1.6 - wall.cam.w, f - wall.cam.w * 0.4)); wall.cam.x += (app.to - wall.cam.x) * Math.min(1, dt * 6); }
+}
+function outro(dt) { const o = app.outro; o.t += dt; wall.big = W + o.t * o.t * 34 + o.t * 8; if (o.t < 0.9) return; const g = app.game; app.outro = null; wall.big = -1; wall.bigCut.busy = false; wall.bigCut = null; const old = app.shown; app.shown = g.d; wall.heights(g.h); g.dirty = null; if (old !== g.d) wall.drop(old); load(); ui.map(wall.cam, true); if (g.over) fly(NOTICE_AT.x); saver.save(g); }
+let pump = 0; function load() { const d = app.game.d + 1; if (!DECADES[d] || wall.art[d] || pump) return; if (manual) { wall.ready(d); return; } const it = wall.paint(d); const go = () => { const t = performance.now(); pump = 0; while (performance.now() - t < 5) if (wall.art[d] || it.next().done) return; pump = setTimeout(go, 24); }; pump = setTimeout(go, 700); }
+
+// ---------------------------------------------------------------- frames: as many as the screen has while something moves, few while only goats do, none at rest
+let raf = 0; let last = 0; let hz = 60; let owed = 0; let skip = 0; let slow = 0; let uiAt = 0;
+const goats = () => { const g = app.game; if (!playing() || g.over || g.big) return 0; let n = 0; for (const q of g.goats) n = Math.max(n, q.idle ? 0 : q.eating ? 1 : 2); return n; };
+const smooth = () => !!(hand || grab || app.hold || keys.size || wall.moving || street.moving || app.outro || app.show || app.redraw || (app.game.big && app.game.big.v > 0.01) || Math.abs((app.to ?? wall.cam.x) - wall.cam.x) > 0.004);
+function frame(t) {
+  raf = 0; const gap = last ? Math.min(0.1, (t - last) / 1000) : 0.016; last = t; if (gap > 0.003 && gap < 0.05) hz += (1 / gap - hz) * 0.04; owed += gap; const s = smooth(); const n = goats(); slow = s && skip > 0 && gap > 0.03 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 45 && app.soft > 0.5) { app.soft *= 0.8; slow = 0; fit(); } // a weak graphics card gets fewer pixels, not fewer frames
+  const each = s ? (hz > 110 ? 2 : 1) : Math.max(1, Math.round(hz / (n > 1 ? 30 : 12))); if (++skip % each) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(0.1, owed); owed = 0; step(dt); if (smooth() || goats()) raf = requestAnimationFrame(frame); else last = 0;
+}
+function step(dt) {
+  app.redraw = false; const g = app.game; if (app.outro) outro(dt); else if (g.big) coat(dt); else if (hand && free()) pull(Math.max(dt, 0.001)); if (playing()) g.tick(dt); if (keys.size) slide(((keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0)) * 17 * dt); else if (!g.big && app.to !== undefined && !hand) { wall.cam.x += (app.to - wall.cam.x) * Math.min(1, dt * 7); if (Math.abs(app.to - wall.cam.x) < 0.004) wall.cam.x = app.to; } wall.step(dt); street.step(dt); if (app.show) app.show(dt); events(); if (g.dirty && !app.outro && app.shown === g.d) { wall.heights(g.h, g.dirty); g.dirty = null; } paint();
+}
+function hover() {
+  const g = app.game; wall.hover = null; wall.wet = g.wet; const at = (t, tight) => ui.tag(t, mouse.x / app.scale, mouse.y / app.scale, tight); if (!mouse.in || !free() || ui.open) { if (g.over && playing() && mouse.in) { const p = wall.unit(mouse.x, mouse.y); view.style.cursor = onNotice(p) ? 'pointer' : ''; } return at(''); } view.style.cursor = ''; const p = wall.unit(mouse.x, mouse.y);
+  if (app.mode === 'soak') { wall.wet = { x: p.x, y: p.y, r: g.val('bucket') / 2 + 0.6 }; return at(''); } if (hand) { const q = g.pull; return at(q && q.tug > 0.5 ? 'Slower' : '', true); } const r = g.plan(p.x, p.y, app.dir.x, app.dir.y); if (!r || r.sheets < 0.04) return at(''); wall.hover = r; const n = Math.max(1, Math.round(r.sheets)); at(r.most > 1 ? `${n} sheets, ${r.most} thick` : `${n} sheet${n > 1 ? 's' : ''}`);
+}
+function paint() { app.frames++; hover(); wall.frame(app.shown, wall.fall >= 1 ? null : street.lists(app.game, wall.cam, wall.time, wall.fall > 0)); const now = performance.now(); if (manual || now - uiAt > 80) { uiAt = now; ui.plate(); ui.tools(); ui.action(); ui.map(wall.cam); hints(); } else { clearTimeout(app.late); app.late = setTimeout(() => { ui.plate(); ui.tools(); ui.action(); ui.map(wall.cam); hints(); }, 100); } }
+function wake() { app.redraw = true; if (!raf && !manual && body.dataset.ready) raf = requestAnimationFrame(frame); } app.wake = wake;
+setInterval(() => { if (!raf && !manual && !document.hidden && goats()) wake(); }, 1200);
+
+// ---------------------------------------------------------------- what the rules report
+const seen = (x) => x > wall.cam.x - 1 && x < wall.cam.x + wall.cam.w + 1;
+function events() {
+  const g = app.game; for (const e of g.drain()) {
+    if (e.type === 'off') { const [x, y] = wall.screen(e.x, e.y); if (e.sheets > 0.1) ui.float(`+${cash(Math.max(1, e.got))}`, x / app.scale, y / app.scale); }
+    if (e.type === 'keep') { audio.play(e.thread ? 'thread' : 'find', 0.8); ui.cardKeep(e.id, e.thread); }
+    if (e.type === 'buy') { audio.play('buy', 0.8); if (e.id === 'goats') audio.play('bleat0', 0.8); }
+    if (e.type === 'loose') { audio.play('loose', 0.9); }
+    if (e.type === 'soak') { audio.play('soak', 0.9); street.puff(g.wet.x, g.wet.y, 30, true); }
+    if (e.type === 'bite' && seen(e.x)) { street.puff(e.x, e.y, 2); audio.play('munch', 0.7, 0.9 + Math.random() * 0.2); if (Math.random() < 0.012) audio.play(`bleat${Math.floor(Math.random() * 3)}`, 0.6); }
+    if (e.type === 'decade') { audio.near = Math.min(1, (e.d + 1) / 10); if (!g.over) { ui.cheer(DECADES[e.d + 1].name, `Down came ${DECADES[e.d].coatName} and ${fmt(e.sheets)} sheets with it`, 3200); audio.tune(e.d + 1, 1.1); } else ui.cheer('Bare boards', 'All 36,500 are off', 3400); }
+  }
+}
+function hints() {
+  const g = app.game; const h = (id, t) => ui.hint(id, t); if (!playing()) return; if (app.outro) return h('', ''); if (g.over) return h('notice', 'There is still something on the boards. Click it.'); if (g.big) return g.big.f < 3 ? h('big', 'Hold the mouse button and pull to the right. All of it comes.') : h('', '');
+  if (g.hand < 1) return h('pull', 'Hold the mouse button on a poster and pull it slowly to one side.'); if (g.hand < 7) return h('sweep', 'Keep the button down and move on: the next poster comes along by itself.'); if (g.tears && g.tears < 3 && g.pulls < 40 && g.last?.torn) return h('tear', 'It tears when you pull faster than the paper lets go. Clean pulls in a row pay more.');
+  if (g.ready) return h('loose', g.d === 0 ? 'So little paper is left that the paint under it will not hold. Press the red button.' : ''); if (!Object.values(g.lv).some(Boolean) && TOOLS.some((t) => g.open(t.id) && g.money >= g.cost(t.id))) return h('buy', 'Old paper sells. Buy something at the bottom.'); if (!app.moved && g.d === 0 && g.hand > 30) return h('move', 'Move along the fence with A and D, the mouse wheel, or a click on the strip at the top.');
+  if (g.lv.arm && g.best < 2.5 && (g.last?.most || 0) < 2) return h('deep', 'You can lift more than one layer now. Start where the paper is already low, and pull from there.'); if (g.lv.goats === 1 && g.eaten < 25) return h('goat', 'She came in by the ninth board. Goats eat the paste and leave alone what is worth keeping.'); if (g.lv.bucket === 1 && g.charge >= g.soakNeed && !g.wet && !app.soaked) return h('soak', 'The bucket is full. Soaked paper comes off twice as thick and never tears.'); return h('', '');
+}
+
+// ---------------------------------------------------------------- pointer and keys
+const touches = new Map(); let pinch = null; const onNotice = (p) => app.game.over && Math.abs(p.x - NOTICE_AT.x) < NOTICE_AT.w / 2 && Math.abs(p.y - NOTICE_AT.y) < NOTICE_AT.h / 2;
+view.addEventListener('pointerdown', (ev) => {
+  audio.start(); if (!playing()) return; mouse = { x: ev.clientX, y: ev.clientY, in: true }; try { view.setPointerCapture(ev.pointerId); } catch { /* synthetic */ } if (ev.pointerType === 'touch') { touches.set(ev.pointerId, [ev.clientX, ev.clientY]); if (touches.size === 2) { drop(); const [a, b] = [...touches.values()]; pinch = (a[0] + b[0]) / 2; app.moved = true; return; } }
+  if (ev.button) { drop(); grab = { x: ev.clientX }; body.classList.add('hold'); wake(); return; } const g = app.game; const p = wall.unit(ev.clientX, ev.clientY); if (app.outro) return; if (g.big) { app.hold = { x: ev.clientX, x0: ev.clientX }; body.classList.add('hold'); wake(); return; } if (g.over) { if (onNotice(p)) notice(); return; }
+  if (app.mode === 'soak') { if (p.y > -0.2 && p.y < H + 0.3 && g.soak(p.x, p.y)) { app.mode = ''; app.soaked = true; body.classList.remove('soak'); } wake(); return; } hand = { x: ev.clientX, y: ev.clientY, from: p, p, v: { x: 0, y: 0 }, state: 'aim', base: null }; body.classList.add('hold'); wake();
+});
+view.addEventListener('pointermove', (ev) => { mouse = { x: ev.clientX, y: ev.clientY, in: true }; if (touches.has(ev.pointerId)) touches.set(ev.pointerId, [ev.clientX, ev.clientY]); if (pinch !== null && touches.size === 2) { const [a, b] = [...touches.values()]; const m = (a[0] + b[0]) / 2; slide((-(m - pinch) / wall.css[0]) * wall.cam.w); pinch = m; wake(); return; } if (grab) { slide((-(ev.clientX - grab.x) / wall.css[0]) * wall.cam.w); grab.x = ev.clientX; app.moved = true; } if (app.hold) { app.hold.x = ev.clientX; if (ev.clientX < app.hold.x0) app.hold.x0 = ev.clientX; } if (hand) { hand.x = ev.clientX; hand.y = ev.clientY; } if (playing()) wake(); });
+function up(ev) { if (ev) touches.delete(ev.pointerId); if (touches.size < 2) pinch = null; drop(); grab = null; app.hold = null; body.classList.remove('hold'); wake(); }
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up); view.addEventListener('pointerleave', () => { mouse.in = false; wake(); }); addEventListener('contextmenu', (ev) => ev.preventDefault()); addEventListener('blur', () => { keys.clear(); if (hand || app.hold) up(); });
+view.addEventListener('wheel', (ev) => { if (!playing() || app.game.big || app.outro) return; ev.preventDefault(); const d = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY; const k = ev.deltaMode === 1 ? 33 : 1; app.to = Math.max(-1.6, Math.min(W + 1.6 - wall.cam.w, (app.to ?? wall.cam.x) + Math.max(-3.2, Math.min(3.2, d * k * 0.022)))); app.moved = true; wake(); }, { passive: false });
+$('map').addEventListener('pointerdown', (ev) => { if (!playing() || app.game.big || app.outro) return; const r = $('map').getBoundingClientRect(); const go = (e) => { fly(((e.clientX - r.left) / r.width) * W); app.moved = true; }; go(ev); const mv = (e) => go(e); const end = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', end); }; addEventListener('pointermove', mv); addEventListener('pointerup', end); });
+const WAY = { a: 'a', d: 'd', ArrowLeft: 'a', ArrowRight: 'd' };
+addEventListener('keydown', (ev) => { if (ev.target.closest?.('textarea') || ev.ctrlKey || ev.metaKey) return; const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key; if (k === 'Escape') { if (ui.open) ui.closeModal(); else if (app.mode) { app.mode = ''; body.classList.remove('soak'); } else ui.close(); wake(); return; } if (!playing()) return; if (k === 'Tab') { ev.preventDefault(); if (ui.open) ui.closeModal(); else acts.album(); return; } if (ui.open || app.game.big || app.outro) return; if (WAY[k]) { keys.add(WAY[k]); app.moved = true; ev.preventDefault(); wake(); return; } if (!ev.repeat && k === 'b') acts.soak(); });
+addEventListener('keyup', (ev) => { const k = WAY[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key]; if (k) { keys.delete(k); app.to = wall.cam.x; } });
+
+// ---------------------------------------------------------------- buttons
+const acts = {
+  play() { body.classList.remove('title'); const g = app.game; if (g.ended) { afterwards(); return; } audio.play('off1', 0.9); saver.start(() => app.game); if (app.back) { ui.cheer(app.back, 'eaten while you were away', 3600); app.back = ''; } if (g.over) fly(NOTICE_AT.x); wake(); },
+  buy(el) { const { id } = el.dataset; if (!app.game.buy(id)) audio.play('no'); wake(); if (manual) paint(); }, coat() { startCoat(); if (manual) paint(); }, soak() { const g = app.game; if (!g.lv.bucket || g.wet || g.charge < g.soakNeed || g.over) { if (g.lv.bucket) audio.play('no'); return; } app.mode = app.mode === 'soak' ? '' : 'soak'; body.classList.toggle('soak', !!app.mode); wake(); if (manual) paint(); },
+  next() { ui.next(true); }, album() { drop(); ui.album(); audio.play('paper'); }, thread(el) { ui.album(el.dataset.id); audio.play('paper', 0.7); }, pick(el) { ui.album(ui.thread, el.dataset.id); audio.play('paper', 0.7); },
+  settings() {
+    const t = (n, k) => `<div class="tick">${n} <button class="btn" data-act="sound" data-id="${k}">${audio[k] ? 'On' : 'Off'}</button></div>`; ui.modal(`<button class="close" data-act="closeModal" aria-label="Close">×</button><h2>Settings</h2>${t('Sound', 'on')}${t('Paper while you pull', 'paper')}${t('Music and birds', 'music')}<p class="fine">Hold the left button and pull. The right button, the wheel, A and D move along the fence. B is the bucket, Tab opens what you kept.</p><p class="fine">The game saves itself. A save code moves it to another browser.</p><textarea id="code" aria-label="Save code" spellcheck="false"></textarea><p class="fine" id="codeSay"></p><div class="row"><button class="btn" data-act="export">Make a code</button><button class="btn" data-act="import">Load a code</button><button class="btn red" data-act="wipe">New game</button></div><p class="fine" id="tech" style="margin:14px 0 0"></p>`);
+    let n = 0; let t0 = 0; const f0 = app.frames; const tick = (q) => { if (!t0) t0 = q; if (++n < 50) requestAnimationFrame(tick); else if ($('tech')) $('tech').textContent = `Screen ${Math.round(((n - 1) * 1000) / (q - t0))} Hz, drawing ${Math.round(((app.frames - f0) * 1000) / (q - t0))} a second. ${gpu}`; }; requestAnimationFrame(tick);
+  },
+  sound(el) { audio.set(el.dataset.id, !audio[el.dataset.id]); acts.settings(); }, closeModal() { ui.closeModal(); },
+  export() { $('code').value = Saver.exportCode(app.game); $('code').select(); $('codeSay').textContent = 'Copy this and keep it somewhere safe.'; }, import() { try { const r = Saver.importCode($('code').value); use(r.game); saver.save(app.game); ui.closeModal(); if (r.game.ended) afterwards(); } catch (e) { $('codeSay').textContent = e.message; } },
+  wipe() { ui.modal('<h2>Start a new game?</h2><p>All 36,500 sheets go back on the fence.</p><div class="row"><button class="btn red" data-act="wipeYes">Paste it all back</button><button class="btn" data-act="closeModal">Keep my game</button></div>'); }, wipeYes() { ui.closeModal(); use(new Game()); saver.save(app.game); acts.play(); },
+  fence() { ui.closeModal(); fell(); }, look() { $('end').classList.toggle('on', false); },
+};
+$('ui').addEventListener('click', (ev) => { const b = ev.target.closest('[data-act]'); if (!b || b.disabled) return; audio.start(); acts[b.dataset.act]?.(b); });
+
+// ---------------------------------------------------------------- the end
+function notice() { audio.play('paper'); ui.queue = []; ui.close(); ui.modal(`<div class="notice"><b>${NOTICE.a}</b>${NOTICE.lines.map((l) => `<p>${l}</p>`).join('')}<p style="margin:0;font-size:15px">${NOTICE.sign}</p></div><p>${NOTICE_SAY}</p><div class="row"><button class="btn red" data-act="fence">Take the fence down</button></div>`); }
+function plant() { const c = $('garden'); const q = Math.min(1.5, devicePixelRatio || 1); const p = garden(Math.round(innerWidth * q), Math.round(innerHeight * q)); c.width = p.width; c.height = p.height; c.getContext('2d').drawImage(p, 0, 0); }
+function fell() { const g = app.game; if (!g.finish()) return; g.drain(); saver.save(g); body.classList.add('ending'); ui.hint('', ''); ui.tag(''); plant(); let t = 0; audio.play('creak', 1); app.show = (dt) => { const was = t; t += dt; if (t > 0.9) body.classList.add('garden'); wall.fall = t < 1 ? 0.0001 + 0.012 * Math.sin(t * 9) ** 2 : Math.min(1, 0.012 + ((t - 1) / 1.15) ** 2.6); if (t > 2.15 && was <= 2.15) { audio.play('crash', 1); street.puff(wall.cam.x + wall.cam.w / 2, H, 60); } if (t > 3) { app.show = null; body.classList.add('gone'); setTimeout(gate, manual ? 0 : 900); } }; wake(); }
+let paste = 0;
+function gate() { drawLast(); paste = 0; edge(); $('gate').className = 'on'; const e = $('end'); e.innerHTML = `<h2>${END[0]}</h2><p>${END[1]}</p><p>${END[2]}</p><p class="fine" style="margin:0">Hold the button and brush down over the paper.</p>`; e.className = 'paper on'; }
+function drawLast() { const c = $('lastArt'); const g = c.getContext('2d'); g.fillStyle = '#fbf5e4'; g.fillRect(0, 0, 560, 720); g.strokeStyle = '#2f5d4a'; g.lineWidth = 12; g.strokeRect(28, 28, 504, 664); g.fillStyle = '#2f5d4a'; g.textAlign = 'center'; g.font = '400 92px Bevan'; g.fillText(LAST_BILL.a, 280, 190, 470); g.fillStyle = '#c8321f'; g.beginPath(); g.arc(280, 352, 92, 0, 7); g.fill(); g.save(); g.translate(280, 420); g.scale(1.35, 1.35); app.goat(g); g.restore(); g.fillStyle = '#1d1a17'; g.font = '700 46px LibreFranklin'; g.fillText(LAST_BILL.b, 280, 548); g.font = '600 34px LibreFranklin'; g.fillText(LAST_BILL.c, 280, 618); }
+function edge() { $('last').style.clipPath = `inset(0 0 ${(1 - paste) * 100}% 0)`; $('edge').style.top = `${20 + paste * 360}px`; }
+{ const b = document.querySelector('.board'); let on = false; const go = (ev) => { if (!on || paste >= 1) return; const r = b.getBoundingClientRect(); const y = ((ev.clientY - r.top) / r.height) * 426 - 33; const q = y / 360; if (q > paste && q < paste + 0.3) { if (Math.floor(q * 6) !== Math.floor(paste * 6)) audio.play('brush', 0.9, 0.9 + Math.random() * 0.2); paste = Math.min(1, q > 0.96 ? 1 : q); edge(); if (paste >= 1) { $('gate').classList.add('done'); audio.play('thread', 0.8); audio.tune(0, 0.7, true); final(); } } }; b.addEventListener('pointerdown', (ev) => { on = true; try { b.setPointerCapture(ev.pointerId); } catch { /* synthetic */ } go(ev); }); b.addEventListener('pointermove', go); addEventListener('pointerup', () => { on = false; }); }
+function final() { const g = app.game; const m = Math.floor(g.time / 60); $('end').innerHTML = `<h2>${END[0]}</h2><p>${END[1]}</p><p>36,500 sheets came off. ${fmt(g.hand)} were you, ${fmt(g.eaten)} were goats. It took ${Math.floor(m / 60) ? `${Math.floor(m / 60)} h ` : ''}${m % 60} min.</p><div class="row"><button class="btn" data-act="album">What you kept</button><button class="btn" data-act="look">Just look</button><button class="btn red" data-act="wipe">Again</button></div>`; $('end').className = 'paper on'; }
+function afterwards() { body.classList.add('ending', 'garden', 'gone'); plant(); drawLast(); paste = 1; edge(); $('gate').className = 'on done'; wall.fall = 1; final(); }
+
+function use(game) { hand = null; app.hold = null; app.show = null; app.outro = null; app.mode = ''; app.back = ''; app.moved = app.soaked = false; if (wall.bigCut) { wall.bigCut.busy = false; wall.bigCut = null; } wall.big = -1; wall.fall = 0; wall.back(); body.classList.remove('soak', 'hold', 'ending', 'garden', 'gone'); $('gate').className = ''; $('end').className = 'paper'; clearTimeout(pump); pump = 0; app.game = game; ui.queue = []; ui.close(); ui.shown = {}; ui.fresh = 0; ui.unread.clear(); wall.art.forEach((a, d) => { if (a && d !== game.d && d !== game.d + 1) wall.drop(d); }); wall.ready(game.d); app.shown = game.d; wall.heights(game.h); game.dirty = null; audio.near = game.d / 10; load(); if (game.over) { app.to = wall.cam.x = NOTICE_AT.x - wall.cam.w / 2; } ui.map(wall.cam, true); wake(); }
+
+// ---------------------------------------------------------------- start
+await Promise.all(FONTS.flatMap((f) => (/(LibreFranklin|PlayfairDisplay|Unbounded)/.test(f) ? [500, 600, 700, 800, 900] : [400]).map((w) => document.fonts.load(`${w} 20px ${f}`))));
+{ const m = await import('./street.js'); app.goat = (g) => m.goat(g, m.COATS[0], { stand: true, head: 0.7 }); }
+const art = props(); wall.props(art.canvas); street = new Street(art.at); app.street = street; document.querySelector('#front .intro').innerHTML = INTRO.map((t) => `<p>${t}</p>`).join('');
+const rec = params.has('new') ? null : await saver.load().catch(() => null); if (rec) app.game = rec.game; const got = rec && !app.game.over ? app.game.absent((Date.now() - rec.savedAt) / 1000).sheets : 0; fit(); use(app.game); if (got >= 5) app.back = `${fmt(got)} sheets`; if (!app.game.over) wall.cam.x = app.to = 6;
+$('frontRow').innerHTML = `<button class="btn big" data-act="play">${rec && app.game.hand ? 'Go on' : 'Start at the top layer'}</button>`; let hid = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) { hid = Date.now(); keys.clear(); up(); } else if (hid && playing() && !manual) { const s = (Date.now() - hid) / 1000; hid = 0; last = 0; if (s > 2 && !app.game.over && !app.game.big) { app.game.absent(s); wall.heights(app.game.h); } wake(); } });
+window.__pw = { app, get game() { return app.game; }, use, wall, ui, acts, Game, KEEPERS, DECADES, saver, audio, paint, step, U, COLS, ROWS, advance(sec, dt = 0.05) { for (let t = 0; t < sec; t += dt) step(dt); } }; body.dataset.ready = '1'; if (manual) paint(); else wake();

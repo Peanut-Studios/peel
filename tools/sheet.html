@@ -1,0 +1,5 @@
+<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="../game/css/style.css"><body style="margin:0;background:#555"><script type="module">
+import { arts } from '../game/js/layout.js'; import { drawBill, FONTS } from '../game/js/posters.js';
+const p = new URLSearchParams(location.search); const d = Number(p.get('d')); const k = Number(p.get('k') || 0.8); await Promise.all(FONTS.flatMap((f) => [document.fonts.load(`20px ${f}`), document.fonts.load(`800 20px ${f}`), document.fonts.load(`600 20px ${f}`)]));
+const t0 = performance.now(); arts(d).forEach((a, i) => { const c = document.createElement('canvas'); c.width = a.w * 100 * k; c.height = a.h * 150 * k; c.style.cssText = 'margin:4px;vertical-align:top'; drawBill(c.getContext('2d'), a, d, k, i + 1); document.body.append(c); }); console.log(`decade ${d}: ${arts(d).length} bills in ${Math.round(performance.now() - t0)} ms`); document.body.dataset.ready = '1';
+</script>
